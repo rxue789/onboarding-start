@@ -12,6 +12,7 @@ project:
   top_module: "tt_um_uwasic_RX"
 
   source_files:
+    - "spi_peripheral.v"
     - "pwm_peripheral.v"
     - "project.v"
 
