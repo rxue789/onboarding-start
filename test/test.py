@@ -151,11 +151,122 @@ async def test_spi(dut):
 
 @cocotb.test()
 async def test_pwm_freq(dut):
-    # Write your test here
+    clock = Clock(dut.clk, 100, units="ns")
+    cocotb.start_soon(clock.start())
+
+    dut.ena.value = 1
+    dut.ui_in.value = ui_in_logicarray(1, 0, 0)
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+
+    await send_spi_transaction(dut, 1, 0x00, 0x01)
+    await send_spi_transaction(dut, 1, 0x02, 0x01)
+    await send_spi_transaction(dut, 1, 0x04, 0x80)
+
+    rising_edges = []
+    previous = int(dut.uo_out.value)
+
+    for _ in range(10000):
+        await RisingEdge(dut.clk)
+        current = int(dut.uo_out.value)
+
+        if previous == 0 and current == 1:
+            rising_edges.append(cocotb.utils.get_sim_time(units="ns"))
+
+        previous = current
+
+        if len(rising_edges) == 2:
+            break
+
+    assert len(rising_edges) == 2, "PWM edge detection timed out"
+
+    period = rising_edges[1] - rising_edges[0]
+    frequency = 1e9 / period
+
+    assert 2970 <= frequency <= 3030, f"Incorrect frequency: {frequency} Hz"
+
+    dut._log.info(f"Measured frequency: {frequency} Hz")
     dut._log.info("PWM Frequency test completed successfully")
 
 
 @cocotb.test()
 async def test_pwm_duty(dut):
-    # Write your test here
+    clock = Clock(dut.clk, 100, units="ns")
+    cocotb.start_soon(clock.start())
+
+    dut.ena.value = 1
+    dut.ui_in.value = ui_in_logicarray(1, 0, 0)
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 5)
+
+    await send_spi_transaction(dut, 1, 0x00, 0x01)
+    await send_spi_transaction(dut, 1, 0x02, 0x01)
+
+    for value in range(256):
+        await send_spi_transaction(dut, 1, 0x04, value)
+
+        if value == 0x00:
+            for _ in range(7000):
+                await RisingEdge(dut.clk)
+                assert int(dut.uo_out.value) == 0
+
+        elif value == 0xFF:
+            for _ in range(7000):
+                await RisingEdge(dut.clk)
+                assert int(dut.uo_out.value) == 1
+
+        else:
+            rising_edges = []
+            falling_edge = None
+            previous = int(dut.uo_out.value)
+
+            for _ in range(10000):
+                await RisingEdge(dut.clk)
+                current = int(dut.uo_out.value)
+                time = cocotb.utils.get_sim_time(units="ns")
+
+                if previous == 0 and current == 1:
+                    rising_edges.append(time)
+
+                if previous == 1 and current == 0:
+                    if len(rising_edges) == 1:
+                        falling_edge = time
+
+                previous = current
+
+                if len(rising_edges) == 2:
+                    break
+
+            assert len(rising_edges) == 2, "Rising edge timeout"
+            assert falling_edge is not None, "Falling edge timeout"
+
+            period = rising_edges[1] - rising_edges[0]
+            high_time = falling_edge - rising_edges[0]
+
+            measured_duty = high_time / period * 100
+            expected_duty = value / 256 * 100
+
+            assert abs(measured_duty - expected_duty) <= 1, (
+                f"Register: {value}, Expected: {expected_duty}%, "
+                f"Measured: {measured_duty}%"
+            )
+
+    await send_spi_transaction(dut, 1, 0x04, 0x80)
+    await send_spi_transaction(dut, 1, 0x00, 0x00)
+
+    for _ in range(7000):
+        await RisingEdge(dut.clk)
+        assert int(dut.uo_out.value) == 0
+
+    await send_spi_transaction(dut, 1, 0x02, 0x00)
+    await send_spi_transaction(dut, 1, 0x00, 0x01)
+
+    for _ in range(7000):
+        await RisingEdge(dut.clk)
+        assert int(dut.uo_out.value) == 1
+
     dut._log.info("PWM Duty Cycle test completed successfully")
